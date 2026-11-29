@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -53,6 +54,8 @@ type Bot struct {
 	container *sqlstore.Container
 	logout    atomic.Bool
 	cobaLagi  atomic.Int64
+	ephMu     sync.RWMutex
+	ephCache  map[string]bool
 }
 
 func BotBaru(user *lib.DataUser, group *lib.DataGroup, nomor string) *Bot {
@@ -60,6 +63,32 @@ func BotBaru(user *lib.DataUser, group *lib.DataGroup, nomor string) *Bot {
 }
 
 func (b *Bot) Nomor() string { return b.nomor }
+
+func (b *Bot) catatEphemeral(chat string, on bool) {
+	b.ephMu.Lock()
+	defer b.ephMu.Unlock()
+	if b.ephCache == nil {
+		b.ephCache = map[string]bool{}
+	}
+	b.ephCache[chat] = on
+}
+
+func (b *Bot) chatEphemeral(chat string) bool {
+	b.ephMu.RLock()
+	defer b.ephMu.RUnlock()
+	return b.ephCache[chat]
+}
+
+func (b *Bot) mungkinEphemeral(chat string, msg *waE2E.Message) *waE2E.Message {
+	if msg == nil || msg.ProtocolMessage != nil || msg.EphemeralMessage != nil || msg.ViewOnceMessage != nil || msg.ViewOnceMessageV2 != nil {
+		return msg
+	}
+	konten := msg.Conversation != nil || msg.ExtendedTextMessage != nil || msg.ImageMessage != nil || msg.VideoMessage != nil || msg.AudioMessage != nil || msg.StickerMessage != nil || msg.DocumentMessage != nil || msg.LocationMessage != nil || msg.ContactMessage != nil || msg.PollCreationMessage != nil
+	if !konten || !b.chatEphemeral(chat) {
+		return msg
+	}
+	return &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: msg}}
+}
 
 func bukaStore() (*sqlstore.Container, error) {
 	return sqlstore.New(context.Background(), "sqlite3",
@@ -178,11 +207,26 @@ func (b *Bot) tanganiEvent(evt any) {
 			_ = b.container.DeleteDevice(context.Background(), b.client.Store)
 		}
 	case *events.GroupInfo:
+		if e.Ephemeral != nil {
+			b.catatEphemeral(e.JID.String(), e.Ephemeral.IsEphemeral)
+		}
 		k := &lib.Konteks{Conn: b, M: &lib.Pesan{From: e.JID.String(), IsGroup: true}, User: b.user, Group: b.group}
 		if err := fiturgrup.AksiGrup(k, e); err != nil {
 			fmt.Println("[agrup] action error:", err)
 		}
 	case *events.Message:
+		chatEph := e.Info.Chat.String()
+		if e.IsEphemeral || e.RawMessage.GetEphemeralMessage() != nil {
+			b.catatEphemeral(chatEph, true)
+		} else {
+			pm := e.RawMessage.GetProtocolMessage()
+			if pm == nil {
+				pm = e.Message.GetProtocolMessage()
+			}
+			if pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING {
+				b.catatEphemeral(chatEph, pm.GetEphemeralExpiration() > 0)
+			}
+		}
 		m := konversiPesan(e)
 		if m == nil || m.From == "status@broadcast" {
 			return
@@ -500,7 +544,7 @@ func (b *Bot) SendMessage(jid string, isi lib.IsiPesan, quoted *lib.Pesan) error
 	default:
 		pesan = &waE2E.Message{Conversation: proto.String(isi.Text)}
 	}
-	_, err = b.client.SendMessage(ctx, target, pesan, whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
+	_, err = b.client.SendMessage(ctx, target, b.mungkinEphemeral(target.String(), pesan), whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
 	return err
 }
 
@@ -571,7 +615,7 @@ func (b *Bot) KirimStikerBersuara(jid string, stiker, audio []byte, detik int, q
 	pesan := &waE2E.Message{AudioStickerMessage: &waE2E.FutureProofMessage{
 		Message: &waE2E.Message{StickerMessage: stik},
 	}}
-	_, err = b.client.SendMessage(ctx, target, pesan, whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
+	_, err = b.client.SendMessage(ctx, target, b.mungkinEphemeral(target.String(), pesan), whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
 	return err
 }
 
@@ -760,7 +804,7 @@ func (b *Bot) React(m *lib.Pesan, emoji string) error {
 		sender, _ = types.ParseJID(m.Sender)
 	}
 	msg := b.client.BuildReaction(target, sender, types.MessageID(m.ID), emoji)
-	_, err = b.client.SendMessage(context.Background(), target, msg, whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
+	_, err = b.client.SendMessage(context.Background(), target, b.mungkinEphemeral(target.String(), msg), whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
 	return err
 }
 
@@ -783,7 +827,7 @@ func (b *Bot) RevokeDari(jid string, m *lib.Pesan) error {
 		return err
 	}
 	isi := b.client.BuildRevoke(target, pengirim, types.MessageID(m.ID))
-	_, err = b.client.SendMessage(context.Background(), target, isi, whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
+	_, err = b.client.SendMessage(context.Background(), target, b.mungkinEphemeral(target.String(), isi), whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
 	return err
 }
 
@@ -796,7 +840,7 @@ func (b *Bot) RelayMentah(jid string, mentah any) error {
 	if !ok {
 		return fmt.Errorf("relay butuh *waE2E.Message")
 	}
-	_, err = b.client.SendMessage(context.Background(), target, msg, whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
+	_, err = b.client.SendMessage(context.Background(), target, b.mungkinEphemeral(target.String(), msg), whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
 	return err
 }
 
@@ -824,7 +868,7 @@ func (b *Bot) SetGroupWallpaper(jid string, gambar []byte) error {
 			},
 		},
 	}}
-	_, err = b.client.SendMessage(context.Background(), target, pesan, whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
+	_, err = b.client.SendMessage(context.Background(), target, b.mungkinEphemeral(target.String(), pesan), whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
 	return err
 }
 
@@ -840,7 +884,7 @@ func (b *Bot) ResetGroupWallpaper(jid string) error {
 			ClearTheme:         proto.Bool(true),
 		},
 	}}
-	_, err = b.client.SendMessage(context.Background(), target, pesan, whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
+	_, err = b.client.SendMessage(context.Background(), target, b.mungkinEphemeral(target.String(), pesan), whatsmeow.SendRequestExtra{ID: b.GenerateMessageID()})
 	return err
 }
 
