@@ -37,14 +37,19 @@ func unduhSb(k *lib.Konteks, p *lib.Pesan) ([]byte, string) {
 func keOggSb(buf []byte) ([]byte, int, error) {
 	ran := namaAcakSb()
 	awal := "sampah/" + ran + lib.EkstensiMime(lib.DeteksiMime(buf))
+	tengah := "sampah/" + ran + ".wav"
 	akhir := "sampah/" + ran + ".ogg"
 	_ = os.MkdirAll("sampah", 0o755)
 	if err := os.WriteFile(awal, buf, 0o644); err != nil {
 		return nil, 0, err
 	}
 	defer os.Remove(awal)
+	defer os.Remove(tengah)
 	defer os.Remove(akhir)
-	if keluar, err := exec.Command("ffmpeg", "-y", "-i", awal, "-vn", "-c:a", "libopus", "-b:a", "32k", "-ar", "48000", "-ac", "1", akhir).CombinedOutput(); err != nil {
+	if keluar, err := exec.Command("ffmpeg", "-y", "-i", awal, "-vn", "-t", "30", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1", tengah).CombinedOutput(); err != nil {
+		return nil, 0, fmt.Errorf("%s", strings.TrimSpace(string(keluar)))
+	}
+	if keluar, err := exec.Command("ffmpeg", "-y", "-i", tengah, "-c:a", "libopus", "-b:a", "32k", "-ar", "48000", "-ac", "1", akhir).CombinedOutput(); err != nil {
 		return nil, 0, fmt.Errorf("%s", strings.TrimSpace(string(keluar)))
 	}
 	detik := 1
