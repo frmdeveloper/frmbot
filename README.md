@@ -105,12 +105,9 @@ langsung menyambung tanpa pairing.
 Jalankan sebagai daemon dengan pm2:
 
 ```sh
-TTWS_PORT=4001 pm2 start ./gow1bin --name gow1
+pm2 start ./gow1bin --name gow1
 pm2 save
 ```
-
-`TTWS_PORT` = port server WebSocket TikTok internal (default 4000; ganti
-kalau bentrok dengan proses lain).
 
 Subcommand lain:
 
@@ -123,8 +120,6 @@ Subcommand lain:
 | Variabel | Wajib | Keterangan |
 |---|---|---|
 | `NOMOR` | ya | nomor bot untuk pairing |
-| `TTWS_PORT` | tidak | port server TikTok WS (default 4000) |
-| `TTWS_HOST` | tidak | host bind server TikTok WS |
 | `IG_SESSION_ID`, `IG_DS_USER_ID` | tidak | sesi Instagram untuk jalur unduhan IG tertentu |
 
 Fitur eval (`.e`, `.ee`, `.ex`) hanya untuk owner — nomor owner diatur di
